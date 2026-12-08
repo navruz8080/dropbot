@@ -56,14 +56,33 @@ async def admin_referrals(user: TelegramUser = Depends(get_current_user)):
 async def _send_xlsx_to_chat(chat_id: int, path: str, filename: str, caption: str) -> None:
     if not BOT_TOKEN:
         raise HTTPException(status_code=503, detail="BOT_TOKEN не задан")
-    url = f"{TELEGRAM_API_BASE}/bot{BOT_TOKEN}/sendDocument"
+    bases = []
+    if TELEGRAM_API_BASE:
+        bases.append(TELEGRAM_API_BASE)
+    if "api.telegram.org" not in TELEGRAM_API_BASE:
+        bases.append("https://api.telegram.org")
+
+    last_error = ""
     with open(path, "rb") as f:
-        files = {"document": (filename, f, _XLSX)}
+        raw = f.read()
+
+    for base in bases:
+        url = f"{base}/bot{BOT_TOKEN}/sendDocument"
+        files = {"document": (filename, raw, _XLSX)}
         data = {"chat_id": str(chat_id), "caption": (caption or filename)[:1024]}
-        async with httpx.AsyncClient(timeout=120) as client:
-            r = await client.post(url, data=data, files=files)
-    if r.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"Telegram не принял файл: {r.text[:240]}")
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                r = await client.post(url, data=data, files=files)
+        except httpx.HTTPError as exc:
+            last_error = f"{type(exc).__name__}: {exc}"[:240]
+            continue
+        if r.status_code == 200:
+            return
+        last_error = f"HTTP {r.status_code}: {r.text[:200]}"
+    raise HTTPException(
+        status_code=502,
+        detail=f"Не удалось отправить в Telegram ({last_error or 'нет связи'}). Скачайте файл вручную.",
+    )
 
 
 @router.get("/exports/{kind}")

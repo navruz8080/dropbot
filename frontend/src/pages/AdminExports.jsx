@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Send } from 'lucide-react'
 import AdminGate from '../components/AdminGate'
 import AdminHeader from '../components/AdminHeader'
-import api from '../lib/api'
+import api, { downloadAdminExport } from '../lib/api'
 import { useT } from '../i18n/LanguageContext'
 
 const KINDS = [
@@ -24,8 +24,13 @@ export default function AdminExports() {
     try {
       await api.post(`admin/exports/${kind}/send`, {}, { timeout: 120000 })
       setFlash(t('adm_exp_done'))
-    } catch (e) {
-      setError(e.message || t('adm_exp_fail'))
+    } catch (sendErr) {
+      try {
+        await downloadAdminExport(kind)
+        setFlash(t('adm_exp_downloaded'))
+      } catch (downloadErr) {
+        setError(sendErr.message || downloadErr.message || t('adm_exp_fail'))
+      }
     } finally {
       setBusy('')
     }
