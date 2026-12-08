@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Send } from 'lucide-react'
 import AdminGate from '../components/AdminGate'
 import AdminHeader from '../components/AdminHeader'
-import api, { downloadAdminExport } from '../lib/api'
+import api from '../lib/api'
 import { useT } from '../i18n/LanguageContext'
 
 const KINDS = [
@@ -10,6 +10,28 @@ const KINDS = [
   { kind: 'packages', key: 'adm_exp_packages' },
   { kind: 'referrals', key: 'adm_exp_refs' },
 ]
+
+function openExportFile(url, filename) {
+  const tg = window.Telegram?.WebApp
+  if (typeof tg?.downloadFile === 'function') {
+    return new Promise((resolve, reject) => {
+      try {
+        tg.downloadFile({ url, file_name: filename }, (accepted) => {
+          if (accepted === false) reject(new Error('download_cancelled'))
+          else resolve('downloadFile')
+        })
+      } catch (err) {
+        reject(err)
+      }
+    })
+  }
+  if (typeof tg?.openLink === 'function') {
+    tg.openLink(url)
+    return Promise.resolve('openLink')
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+  return Promise.resolve('window.open')
+}
 
 export default function AdminExports() {
   const { t } = useT()
@@ -22,14 +44,21 @@ export default function AdminExports() {
     setError('')
     setFlash('')
     try {
-      await api.post(`admin/exports/${kind}/send`, {}, { timeout: 120000 })
-      setFlash(t('adm_exp_done'))
-    } catch (sendErr) {
-      try {
-        await downloadAdminExport(kind)
-        setFlash(t('adm_exp_downloaded'))
-      } catch (downloadErr) {
-        setError(sendErr.message || downloadErr.message || t('adm_exp_fail'))
+      const res = await api.post(`admin/exports/${kind}/send`, {}, { timeout: 120000 })
+      if (res?.sent) {
+        setFlash(t('adm_exp_done'))
+        return
+      }
+      if (!res?.download_url || !res?.filename) {
+        throw new Error(res?.message || t('adm_exp_fail'))
+      }
+      await openExportFile(res.download_url, res.filename)
+      setFlash(t('adm_exp_downloaded'))
+    } catch (e) {
+      if (e.message === 'download_cancelled') {
+        setError(t('adm_exp_download_cancel'))
+      } else {
+        setError(e.message || t('adm_exp_fail'))
       }
     } finally {
       setBusy('')
